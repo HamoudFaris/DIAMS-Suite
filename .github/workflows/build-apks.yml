@@ -1,0 +1,33 @@
+name: Build DIAMS Suite APKs
+
+on:
+  push:
+    branches: [ main, dev, "feature/**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build Debug APKs
+        run: gradle :network-print:assembleDebug :management-app:assembleDebug :accounting-app:assembleDebug
+      - name: Upload DiaUMS MOBILE APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiaUMS-MOBILE-debug-apk
+          path: network-print/build/outputs/apk/debug/*.apk
+      - name: Upload Management & Accounting APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Management-Accounting-debug-apks
+          path: |
+            management-app/build/outputs/apk/debug/*.apk
+            accounting-app/build/outputs/apk/debug/*.apk

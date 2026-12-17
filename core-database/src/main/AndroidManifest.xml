@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission
+        android:name="com.dianet.diams.permission.CORE_DB"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.dianet.diams.permission.CORE_DB" />
+
+    <queries>
+        <package android:name="com.dianet.networkprint" />
+        <package android:name="com.dianet.management" />
+        <package android:name="com.dianet.accounting" />
+    </queries>
+</manifest>

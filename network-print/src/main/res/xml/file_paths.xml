@@ -1,0 +1,4 @@
+<paths>
+    <files-path name="pdfs" path="vouchers_pdf/" />
+    <cache-path name="cache" path="." />
+</paths>
