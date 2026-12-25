@@ -27,6 +27,7 @@ object MndpDiscovery {
                 socket.receive(pkt)
                 val ip = pkt.address?.hostAddress ?: continue
                 val parsed = parseTlv(pkt.data, pkt.length)
+                if (parsed.isEmpty()) continue   // our own probe / non-MNDP packet
                 found[ip] = DiscoveredRouter(ip = ip, identity = parsed[5] ?: "MikroTik", board = parsed[12] ?: "")
             }
         } catch (_: Exception) {
@@ -45,6 +46,7 @@ object MndpDiscovery {
             i += 4
             if (i + len > length) break
             if (type == 5 || type == 12) map[type] = String(data, i, len, Charsets.UTF_8)
+            else if (type == 1 && len == 6) map[type] = "mac"
             i += len
         }
         return map

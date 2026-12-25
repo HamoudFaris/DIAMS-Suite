@@ -1,126 +1,120 @@
 package com.dianet.networkprint.ui.screens
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dianet.core.mikrotik.*
-import com.dianet.networkprint.ui.navigation.SharedSessionViewModel
-import com.dianet.networkprint.ui.theme.DiaColors
-import kotlinx.coroutines.launch
+import com.dianet.core.db.Money
+import com.dianet.core.mikrotik.RouterOsTimeParser
+import com.dianet.core.mikrotik.UmProfile
+import com.dianet.networkprint.runtime.DiaRuntime
+import com.dianet.networkprint.ui.common.*
 
 @Composable
-fun UmProfilesScreen(
-    routerRepo: RouterOsV6Repository,
-    vm: SharedSessionViewModel,
-    onBack: () -> Unit
-) {
+fun UmProfilesScreen(rt: DiaRuntime, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var editingProfile by remember { mutableStateOf<UmProfileModel?>(null) }
+    val session by rt.session.collectAsState()
+    val profiles by rt.profiles.collectAsState()
+    var editing by remember { mutableStateOf<UmProfile?>(null) }
+    var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var price by remember { mutableStateOf("") }
-    var dataLimit by remember { mutableStateOf("") }
-    var uptimeLimit by remember { mutableStateOf("") }
     var validity by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf<String?>(null) }
+    var dataMb by remember { mutableStateOf("0") }
+    var uptime by remember { mutableStateOf("0") }
+    var error by remember { mutableStateOf("") }
+    var info by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var confirmSave by remember { mutableStateOf(false) }
 
-    fun clearFields() {
-        editingProfile = null; name = ""; price = ""; dataLimit = ""; uptimeLimit = ""; validity = ""
+    fun open(p: UmProfile?) {
+        editing = p; creating = p == null; error = ""
+        name = p?.name.orEmpty()
+        price = p?.let { if (it.price % 1.0 == 0.0) it.price.toLong().toString() else it.price.toString() }.orEmpty()
+        validity = p?.let { RouterOsTimeParser.formatDuration(it.validitySec) }.orEmpty()
+        dataMb = p?.let { (it.transferLimitBytes / (1024 * 1024)).toString() } ?: "0"
+        uptime = p?.let { if (it.uptimeLimitSec > 0) RouterOsTimeParser.formatDuration(it.uptimeLimitSec) else "0" } ?: "0"
     }
 
-    Column(Modifier.fillMaxSize().background(DiaColors.Background)) {
-        Row(Modifier.fillMaxWidth().background(DiaColors.Coral).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("ط¨ط§ظ‚ط§طھ ط§ظ„ط¨ط±ظˆظپط§ظٹظ„ط§طھ (User Manager)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-            TextButton(onClick = onBack) { Text("â†گ ط±ط¬ظˆط¹", color = Color.White, fontWeight = FontWeight.Bold) }
-        }
-
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (editingProfile == null) "ط¥ط¶ط§ظپط© ط¨ط§ظ‚ط© ط¬ط¯ظٹط¯ط©" else "ظ‚ظٹط¯ ط§ظ„طھط¹ط¯ظٹظ„: ${editingProfile!!.name}",
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (editingProfile == null) DiaColors.Navy else DiaColors.AmberBorder
-                        )
-                        if (editingProfile != null) TextButton(onClick = { clearFields() }) { Text("ط¥ظ„ط؛ط§ط، ط§ظ„طھط¹ط¯ظٹظ„") }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(name, { name = it }, label = { Text("ط§ط³ظ… ط§ظ„ط¨ط§ظ‚ط©") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(price, { price = it.filter(Char::isDigit) }, label = { Text("ط§ظ„ط³ط¹ط±") }, modifier = Modifier.weight(1f), singleLine = true)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(dataLimit, { dataLimit = it }, label = { Text("ط§ظ„طھط­ظ…ظٹظ„ (2G)") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(uptimeLimit, { uptimeLimit = it }, label = { Text("ط§ظ„ظˆظ‚طھ (12h)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    }
-                    OutlinedTextField(validity, { validity = it }, label = { Text("ط§ظ„طµظ„ط§ط­ظٹط© (4d)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-
-                    Button(
-                        enabled = name.isNotBlank(),
-                        onClick = {
-                            scope.launch {
-                                routerRepo.saveOrUpdateUmProfile(
-                                    existingProfile = editingProfile,
-                                    customer = vm.currentCustomer,
-                                    name = name.trim(),
-                                    price = price.toDoubleOrNull() ?: 0.0,
-                                    validity = validity.ifBlank { "1d" },
-                                    transferLimitBytes = RouterOsTimeParser.parseBytes(dataLimit),
-                                    uptimeLimit = uptimeLimit.ifBlank { "0s" }
-                                )
-                                vm.umProfiles = routerRepo.fetchUmProfiles()
-                                msg = if (editingProfile == null) "طھظ… ط¥ط¶ط§ظپط© ط§ظ„ط¨ط§ظ‚ط©" else "طھظ… طھط¹ط¯ظٹظ„ ط§ظ„ط¨ط§ظ‚ط© ط¨ظ†ط¬ط§ط­"
-                                clearFields()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DiaColors.Coral),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (editingProfile == null) "ط¥ط¶ط§ظپط© ط§ظ„ط¨ط§ظ‚ط©" else "ط­ظپط¸ ط§ظ„طھط¹ط¯ظٹظ„ط§طھ ظپظٹ User Manager", fontWeight = FontWeight.Bold) }
-                    if (msg != null) Text(msg!!, color = DiaColors.Green, fontWeight = FontWeight.Bold)
-                }
+    ScrollFrame("باقات User Manager", onBack) {
+        if (session?.umAvailable != true) { Banner("تحتاج اتصالاً بالراوتر (User Manager).", Tone.ERROR); return@ScrollFrame }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("باقة جديدة", Modifier.weight(1f)) { open(null) }
+            SecondaryButton(if (busy) "…" else "تحديث القائمة", Modifier.weight(1f), enabled = !busy) {
+                busy = true
+                scope.launchSafe({ error = it; busy = false }) { rt.refreshProfiles(); busy = false }
             }
+        }
+        if (info.isNotEmpty()) Banner(info, Tone.OK)
+        if (error.isNotEmpty()) Banner(error, Tone.ERROR)
 
-            Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                LazyColumn {
-                    item {
-                        Row(Modifier.background(DiaColors.Navy).padding(8.dp)) {
-                            Text("ط§ط³ظ… ط§ظ„ط¨ط§ظ‚ط©", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(100.dp))
-                            Text("ط§ظ„ط³ط¹ط±", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
-                            Text("ط§ظ„طھط­ظ…ظٹظ„", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(85.dp))
-                            Text("ط§ظ„ظˆظ‚طھ", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(80.dp))
-                            Text("ط§ظ„طµظ„ط§ط­ظٹط©", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(80.dp))
+        if (creating || editing != null) {
+            SectionCard {
+                Text(if (creating) "باقة جديدة" else "تعديل ${editing?.name}", fontWeight = FontWeight.ExtraBold)
+                Field(name, { name = it.trim() }, "اسم الباقة", Modifier.fillMaxWidth(), enabled = creating)
+                Field(price, { price = it }, "السعر", Modifier.fillMaxWidth(), decimal = true)
+                Field(validity, { validity = it.trim() }, "الصلاحية (مثال: 30d أو 12h أو 1d12h)", Modifier.fillMaxWidth())
+                Field(dataMb, { dataMb = it.filter(Char::isDigit) }, "حجم البيانات بالميغابايت (0 = مفتوح)", Modifier.fillMaxWidth(), number = true)
+                Field(uptime, { uptime = it.trim() }, "وقت الاستخدام (مثال 5h، 0 = مفتوح)", Modifier.fillMaxWidth())
+                Banner("تغيير السعر لا يغيّر الدفعات السابقة: سعر كل دفعة يُحفظ لحظة إنشائها.", Tone.INFO)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("حفظ", Modifier.weight(1f), enabled = !busy) {
+                        val pr = price.replace(',', '.').toDoubleOrNull()
+                        val vs = RouterOsTimeParser.parseDurationSeconds(validity)
+                        val up = if (uptime == "0" || uptime.isBlank()) 0L else RouterOsTimeParser.parseDurationSeconds(uptime)
+                        when {
+                            name.isBlank() -> error = "اسم الباقة مطلوب"
+                            creating && profiles.any { it.name.equals(name, true) } -> error = "اسم الباقة مستخدم"
+                            pr == null || pr < 0 -> error = "السعر مطلوب ويجب أن يكون رقماً"
+                            vs <= 0 -> error = "الصلاحية مطلوبة (مثال 30d)"
+                            else -> { error = ""; confirmSave = true }
                         }
                     }
-                    itemsIndexed(vm.umProfiles) { idx, p ->
-                        val isEditing = editingProfile?.id == p.id
-                        Row(
-                            Modifier
-                                .then(if (isEditing) Modifier.shadow(4.dp).border(2.dp, DiaColors.AmberBorder) else Modifier)
-                                .background(if (isEditing) DiaColors.AmberBg else if (idx % 2 == 0) Color.White else Color(0xFFF8FAFC))
-                                .clickable {
-                                    editingProfile = p; name = p.name; price = p.price.toInt().toString()
-                                    dataLimit = RouterOsTimeParser.formatBytes(p.transferLimitBytes)
-                                    uptimeLimit = p.uptimeLimit; validity = p.validity
-                                }
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
-                        ) {
-                            Text(p.name, fontWeight = FontWeight.ExtraBold, color = DiaColors.TextPrimary, modifier = Modifier.width(100.dp))
-                            Text("${p.price.toInt()}", fontWeight = FontWeight.Bold, color = DiaColors.Green, modifier = Modifier.width(70.dp))
-                            Text(RouterOsTimeParser.formatBytes(p.transferLimitBytes), fontWeight = FontWeight.Bold, color = DiaColors.TextPrimary, modifier = Modifier.width(85.dp))
-                            Text(p.uptimeLimit, fontWeight = FontWeight.Bold, color = DiaColors.TextPrimary, modifier = Modifier.width(80.dp))
-                            Text(p.validity, fontWeight = FontWeight.Bold, color = DiaColors.Navy, modifier = Modifier.width(80.dp))
-                        }
-                    }
+                    SecondaryButton("إغلاق", Modifier.weight(1f)) { editing = null; creating = false }
                 }
             }
         }
+
+        profiles.forEach { p ->
+            SectionCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(p.name, fontWeight = FontWeight.ExtraBold)
+                    TextButton(onClick = { open(p) }) { Text("تعديل") }
+                }
+                Text("السعر ${Money.format(Money.toCents(p.price))}  •  صلاحية ${formatDurationAr(p.validitySec)}  •  حجم ${if (p.transferLimitBytes > 0) formatBytes(p.transferLimitBytes) else "مفتوح"}  •  وقت ${if (p.uptimeLimitSec > 0) formatDurationAr(p.uptimeLimitSec) else "مفتوح"}", fontSize = 12.sp)
+            }
+        }
+    }
+
+    if (confirmSave) {
+        ConfirmDialog("حفظ الباقة", "سيُرسل الحفظ إلى الراوتر الآن.", "حفظ",
+            onConfirm = {
+                confirmSave = false
+                busy = true
+                scope.launchSafe({ error = it; busy = false }) {
+                    val pr = price.replace(',', '.').toDouble()
+                    val vs = RouterOsTimeParser.parseDurationSeconds(validity)
+                    val up = if (uptime == "0" || uptime.isBlank()) 0L else RouterOsTimeParser.parseDurationSeconds(uptime)
+                    val bytes = (dataMb.toLongOrNull() ?: 0L) * 1024 * 1024
+                    val ex = editing
+                    rt.router { it.um.saveProfile(ex, it.customer, name, pr, vs, bytes, up) }
+                    rt.refreshProfiles()
+                    rt.repo.log("PROFILE_SAVE", "حفظ الباقة $name", "price=$pr validity=$validity")
+                    info = "حُفظت الباقة $name"
+                    editing = null; creating = false; busy = false
+                }
+            }, onDismiss = { confirmSave = false })
     }
 }

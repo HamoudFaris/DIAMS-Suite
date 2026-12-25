@@ -1,95 +1,80 @@
 package com.dianet.networkprint.ui.navigation
 
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.dianet.core.db.CoreRepository
-import com.dianet.core.mikrotik.*
-import com.dianet.networkprint.pdf.PrintableVoucher
+import androidx.navigation.navArgument
+import com.dianet.networkprint.ui.common.rememberRuntime
 import com.dianet.networkprint.ui.screens.*
-
-class SharedSessionViewModel {
-    var currentCustomer by mutableStateOf("admin")
-    var routerInfo by mutableStateOf<RouterInfoModel?>(null)
-    var umUsers by mutableStateOf<List<UmUserModel>>(emptyList())
-    var umProfiles by mutableStateOf<List<UmProfileModel>>(emptyList())
-    var pendingPrintVouchers by mutableStateOf<List<PrintableVoucher>>(emptyList())
-    var pendingPrintProfile by mutableStateOf("200")
-    var pendingPrintPrefix by mutableStateOf("")
-    var pendingPrintHasPos by mutableStateOf(false)
-    var preselectedAddProfile by mutableStateOf<String?>(null)
-}
 
 object Routes {
     const val LOGIN = "login"
     const val HOME = "home"
     const val UM_ADD = "um_add"
-    const val UM_EXPIRED = "um_expired"
     const val UM_MANAGE = "um_manage"
+    const val UM_EXPIRED = "um_expired"
     const val UM_SALES = "um_sales"
     const val UM_PROFILES = "um_profiles"
-    const val LOCAL_ARCHIVE = "local_archive"
-    const val PRINT_DESIGNER = "print_designer"
+    const val ARCHIVE = "archive"
     const val POS = "pos"
-    const val SLIDE_ACTIVE = "slide_active"
-    const val SLIDE_DEVICES = "slide_devices"
-    const val SLIDE_BINDING = "slide_binding"
-    const val SLIDE_INFO = "slide_info"
-    const val HOTSPOT_MENU = "hotspot_menu"
-    const val BROADBAND_MENU = "broadband_menu"
+    const val MAINTENANCE = "maintenance"
+    const val ACTIVE = "active"
+    const val DEVICES = "devices"
+    const val BLOCKED = "blocked"
+    const val INFO = "info"
+    const val HOTSPOT = "hotspot"
+    const val BROADBAND = "broadband"
+    const val BATCH = "batch/{id}"
+    const val PRINT = "print/{id}"
+    fun batch(id: Long) = "batch/$id"
+    fun print(id: Long) = "print/$id"
 }
 
+/**
+ * Back button always returns to the screen you came from (normal back stack),
+ * so printing from "add cards" returns to "add cards", not to the home screen.
+ */
 @Composable
-fun DiaNavGraph(
-    sessionService: MikroTikV6SessionService,
-    routerRepo: RouterOsV6Repository,
-    coreRepo: CoreRepository
-) {
+fun DiaNavGraph() {
     val nav = rememberNavController()
-    val vm = remember { SharedSessionViewModel() }
-    val goBackStepByStep: () -> Unit = { nav.popBackStack() }
+    val rt = rememberRuntime()
+    val back: () -> Unit = { nav.popBackStack() }
+    val go: (String) -> Unit = { nav.navigate(it) { launchSingleTop = true } }
+    val idArg = listOf(navArgument("id") { type = NavType.LongType })
 
     NavHost(navController = nav, startDestination = Routes.LOGIN) {
         composable(Routes.LOGIN) {
-            LoginScreen(sessionService, routerRepo, coreRepo, vm) {
-                nav.navigate(Routes.HOME) { popUpTo(Routes.LOGIN) { inclusive = true } }
-            }
+            LoginScreen(rt, onDone = { nav.navigate(Routes.HOME) { popUpTo(Routes.LOGIN) { inclusive = true } } })
         }
         composable(Routes.HOME) {
-            HomeScreen(routerRepo, vm, onNavigate = { nav.navigate(it) }, onLogout = {
-                sessionService.client.close()
+            HomeScreen(rt, onNavigate = go, onLogout = {
+                rt.disconnect()
                 nav.navigate(Routes.LOGIN) { popUpTo(Routes.HOME) { inclusive = true } }
             })
         }
-        composable(Routes.UM_ADD) {
-            UmAddUsersScreen(sessionService, routerRepo, coreRepo, vm, onBack = goBackStepByStep) {
-                nav.navigate(Routes.PRINT_DESIGNER)
-            }
+        composable(Routes.UM_ADD) { UmAddUsersScreen(rt, back, onPrint = { go(Routes.print(it)) }, onOpenBatch = { go(Routes.batch(it)) }) }
+        composable(Routes.UM_MANAGE) { UmManageCardsScreen(rt, back, onPrintAdhoc = { go(Routes.print(-1)) }) }
+        composable(Routes.UM_EXPIRED) { UmExpiredScreen(rt, back) }
+        composable(Routes.UM_SALES) { UmSalesScreen(rt, back) }
+        composable(Routes.UM_PROFILES) { UmProfilesScreen(rt, back) }
+        composable(Routes.ARCHIVE) { LocalArchiveScreen(rt, back, onOpenBatch = { go(Routes.batch(it)) }, onPrint = { go(Routes.print(it)) }) }
+        composable(Routes.POS) { PosScreen(rt, back) }
+        composable(Routes.MAINTENANCE) { MaintenanceScreen(rt, back, onLogout = {
+            rt.disconnect(); nav.navigate(Routes.LOGIN) { popUpTo(Routes.HOME) { inclusive = true } }
+        }) }
+        composable(Routes.ACTIVE) { ActiveUsersScreen(rt, back) }
+        composable(Routes.DEVICES) { DevicesScreen(rt, back) }
+        composable(Routes.BLOCKED) { BlockedScreen(rt, back) }
+        composable(Routes.INFO) { RouterInfoScreen(rt, back) }
+        composable(Routes.HOTSPOT) { HotspotScreen(rt, back, onPrint = { go(Routes.print(it)) }, onOpenBatch = { go(Routes.batch(it)) }) }
+        composable(Routes.BROADBAND) { BroadbandScreen(rt, back, onPrint = { go(Routes.print(it)) }) }
+        composable(Routes.BATCH, arguments = idArg) { e ->
+            BatchDetailScreen(rt, e.arguments?.getLong("id") ?: -1L, back, onPrint = { go(Routes.print(it)) })
         }
-        composable(Routes.UM_EXPIRED) {
-            UmExpiredScreen(sessionService, routerRepo, coreRepo, vm, onBack = goBackStepByStep)
+        composable(Routes.PRINT, arguments = idArg) { e ->
+            PrintDesignerScreen(rt, e.arguments?.getLong("id") ?: -1L, back)
         }
-        composable(Routes.UM_MANAGE) {
-            UmManageCardsScreen(sessionService, routerRepo, coreRepo, vm, onBack = goBackStepByStep,
-                onGoPrint = { nav.navigate(Routes.PRINT_DESIGNER) },
-                onGoAdd = { nav.navigate(Routes.UM_ADD) }
-            )
-        }
-        composable(Routes.UM_SALES) { UmSalesScreen(routerRepo, coreRepo, vm, onBack = goBackStepByStep) }
-        composable(Routes.UM_PROFILES) { UmProfilesScreen(routerRepo, vm, onBack = goBackStepByStep) }
-        composable(Routes.LOCAL_ARCHIVE) {
-            LocalArchiveScreen(sessionService, routerRepo, coreRepo, vm, onBack = goBackStepByStep) {
-                nav.navigate(Routes.PRINT_DESIGNER)
-            }
-        }
-        composable(Routes.PRINT_DESIGNER) { PrintDesignerScreen(coreRepo, vm, onBack = goBackStepByStep) }
-        composable(Routes.POS) { PosScreen(coreRepo, vm, onBack = goBackStepByStep) }
-        composable(Routes.SLIDE_ACTIVE) { SlideActiveScreen(routerRepo, onBack = goBackStepByStep) }
-        composable(Routes.SLIDE_DEVICES) { SlideDevicesScreen(routerRepo, onBack = goBackStepByStep) }
-        composable(Routes.SLIDE_BINDING) { SlideBindingScreen(routerRepo, onBack = goBackStepByStep) }
-        composable(Routes.SLIDE_INFO) { SlideInfoScreen(routerRepo, vm, onBack = goBackStepByStep) }
-        composable(Routes.HOTSPOT_MENU) { HotspotScreen(routerRepo, onBack = goBackStepByStep) }
-        composable(Routes.BROADBAND_MENU) { BroadbandScreen(routerRepo, coreRepo, vm, onBack = goBackStepByStep) }
     }
 }

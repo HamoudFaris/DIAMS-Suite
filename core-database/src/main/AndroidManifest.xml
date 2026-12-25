@@ -8,5 +8,6 @@
         <package android:name="com.dianet.networkprint" />
         <package android:name="com.dianet.management" />
         <package android:name="com.dianet.accounting" />
+        <provider android:authorities="com.dianet.networkprint.coreprovider" />
     </queries>
 </manifest>

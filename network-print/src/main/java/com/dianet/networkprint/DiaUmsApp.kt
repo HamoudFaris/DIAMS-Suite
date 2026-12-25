@@ -1,8 +1,14 @@
 package com.dianet.networkprint
 
 import android.app.Application
-import com.dianet.core.db.CoreRepository
+import com.dianet.networkprint.runtime.DiaRuntime
 
 class DiaUmsApp : Application() {
-    val coreRepository by lazy { CoreRepository(this) }
+    lateinit var runtime: DiaRuntime
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        runtime = DiaRuntime(this)
+    }
 }

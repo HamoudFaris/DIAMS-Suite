@@ -1,161 +1,146 @@
 package com.dianet.networkprint.ui.screens
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dianet.core.db.*
-import com.dianet.core.mikrotik.*
-import com.dianet.networkprint.pdf.PrintableVoucher
-import com.dianet.networkprint.ui.navigation.SharedSessionViewModel
-import com.dianet.networkprint.ui.theme.DiaColors
-import kotlinx.coroutines.launch
+import com.dianet.core.db.DiaCoreContract
+import com.dianet.core.mikrotik.UmProfile
+import com.dianet.core.mikrotik.UmUser
+import com.dianet.networkprint.runtime.DiaRuntime
+import com.dianet.networkprint.runtime.RemovalTask
+import com.dianet.networkprint.runtime.deletedSnapshot
+import com.dianet.networkprint.runtime.resolveInfo
+import com.dianet.networkprint.ui.common.*
 
 @Composable
-fun UmManageCardsScreen(
-    sessionService: MikroTikV6SessionService,
-    routerRepo: RouterOsV6Repository,
-    coreRepo: CoreRepository,
-    vm: SharedSessionViewModel,
-    onBack: () -> Unit,
-    onGoPrint: () -> Unit,
-    onGoAdd: () -> Unit
-) {
+fun UmManageCardsScreen(rt: DiaRuntime, onBack: () -> Unit, onPrintAdhoc: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var statusTab by remember { mutableStateOf("ط§ظ„ظƒظ„") }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedProfile by remember { mutableStateOf("ALL") }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var statusNote by remember { mutableStateOf<String?>(null) }
+    val session by rt.session.collectAsState()
+    val removal by rt.removalRunner.state.collectAsState()
+    val adding by rt.batchRunner.state.collectAsState()
 
-    val filtered = remember(vm.umUsers, statusTab, searchQuery, selectedProfile) {
-        vm.umUsers.filter { u ->
-            val stOk = when (statusTab) {
-                "ط§ظ„ظ…ط³طھط®ط¯ظ…ط©" -> u.isUsedOrActive
-                "ط؛ظٹط± ط§ظ„ظ…ط³طھط®ط¯ظ…ط©" -> u.isUnused
+    var users by remember { mutableStateOf<List<UmUser>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("الكل") }
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var error by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val filters = listOf("الكل", "مستخدم", "غير مستخدم", "متصل الآن", "بلا باقة فعّالة")
+    val shown = remember(users, filter, query) {
+        users.filter { u ->
+            val okFilter = when (filter) {
+                "مستخدم" -> u.wasUsed
+                "غير مستخدم" -> !u.wasUsed
+                "متصل الآن" -> u.activeSessions > 0
+                "بلا باقة فعّالة" -> u.actualProfile.isBlank()
                 else -> true
             }
-            val profOk = selectedProfile == "ALL" || u.actualProfile == selectedProfile
-            val qOk = searchQuery.isBlank() || u.username.contains(searchQuery.trim(), ignoreCase = true)
-            stOk && profOk && qOk
+            okFilter && (query.isBlank() || u.username.contains(query.trim(), true) || u.comment.contains(query.trim(), true))
+        }
+    }
+    val busy = removal.running || adding.running
+
+    ScreenFrame("إدارة الكروت", onBack) {
+        if (session?.umAvailable != true) { Banner("تحتاج اتصالاً بالراوتر (User Manager).", Tone.ERROR); return@ScreenFrame }
+        OpProgressCard(removal, onCancel = { rt.removalRunner.cancel() }, onDismiss = { rt.removalRunner.acknowledge() })
+        if (error.isNotEmpty()) Banner(error, Tone.ERROR)
+
+        SectionCard {
+            PrimaryButton(if (loading) "جارٍ التحميل…" else if (loaded) "إعادة تحميل الكروت من الراوتر" else "تحميل الكروت من الراوتر",
+                Modifier.fillMaxWidth(), enabled = !loading && !busy) {
+                loading = true; error = ""
+                scope.launchSafe({ error = it; loading = false }) {
+                    users = rt.router { it.um.users() }
+                    selected = emptySet(); loaded = true; loading = false
+                }
+            }
+            if (!loaded) Text("لا يُحمَّل شيء تلقائياً لتخفيف الحمل على الراوتر والهاتف.", fontSize = 12.sp)
+        }
+        if (!loaded) return@ScreenFrame
+
+        SectionCard {
+            ChipRow(filters, filter) { filter = it }
+            Field(query, { query = it }, "بحث (اسم المستخدم أو الملاحظة)", Modifier.fillMaxWidth())
+            Text("المعروض ${shown.size} من ${users.size}  •  المحدد ${selected.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("تحديد المعروض", Modifier.weight(1f)) { selected = shown.map { it.username }.toSet() }
+                SecondaryButton("إلغاء التحديد", Modifier.weight(1f)) { selected = emptySet() }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("طباعة المحدد", Modifier.weight(1f), enabled = selected.isNotEmpty()) {
+                    rt.adhocPrintCards = users.filter { it.username in selected }.map { it.username to it.password }
+                    rt.adhocPrintProfile = users.firstOrNull { it.username in selected }?.actualProfile.orEmpty()
+                    onPrintAdhoc()
+                }
+                PrimaryButton("حذف المحدد", Modifier.weight(1f), enabled = selected.isNotEmpty() && !busy, danger = true) { confirmDelete = true }
+            }
+        }
+
+        SectionCard(Modifier.weight(1f)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(shown, key = { it.id }) { u ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        selected = if (u.username in selected) selected - u.username else selected + u.username
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(u.username in selected, { c -> selected = if (c) selected + u.username else selected - u.username })
+                        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                            Text(u.username, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("${u.actualProfile.ifBlank { "بلا باقة" }} • ${formatBytes(u.totalBytesUsed)} • ${formatDurationAr(u.uptimeUsedSec)}" +
+                                (if (u.activeSessions > 0) " • متصل" else ""), fontSize = 11.sp)
+                        }
+                        Text(if (u.wasUsed) "مستخدم" else "جديد", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    HorizontalDivider()
+                }
+            }
         }
     }
 
-    LaunchedEffect(filtered) { selectedIds = filtered.map { it.id }.toSet() }
-
-    Box(Modifier.fillMaxSize().background(DiaColors.Background)) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().background(DiaColors.Coral).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("ط¥ط¯ط§ط±ط© ط§ظ„ظƒط±ظˆطھ (${filtered.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                TextButton(onClick = onBack) { Text("â†گ ط±ط¬ظˆط¹", color = Color.White, fontWeight = FontWeight.Bold) }
-            }
-
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ط§ظ„ظƒظ„", "ط§ظ„ظ…ط³طھط®ط¯ظ…ط©", "ط؛ظٹط± ط§ظ„ظ…ط³طھط®ط¯ظ…ط©").forEach { t ->
-                        FilterChip(selected = statusTab == t, onClick = { statusTab = t }, label = { Text(t, fontWeight = FontWeight.Bold) }, modifier = Modifier.weight(1f))
-                    }
+    if (confirmDelete) {
+        val sel = users.filter { it.username in selected }
+        val usedCount = sel.count { it.wasUsed }
+        val activeCount = sel.count { it.activeSessions > 0 }
+        ConfirmDialog(
+            title = "حذف ${sel.size} كرت من الراوتر؟",
+            text = "منها $usedCount مستخدمة و $activeCount متصلة الآن.\nتُؤرشف الكروت محلياً أولاً (بكلمات مرورها وأرصدتها) ويمكن استعادتها من «الأرشيف ← المحذوفة».",
+            confirmText = "احذف", danger = true,
+            onConfirm = {
+                confirmDelete = false
+                if (busy) return@ConfirmDialog
+                scope.launchSafe({ error = it }) {
+                    val profMap: Map<String, UmProfile> = rt.profiles.value.associateBy { it.name }
+                    val priceMap = rt.repo.cardPriceMap()
+                    val snaps = sel.map { deletedSnapshot(it, "MANUAL", resolveInfo(it, profMap, priceMap)) }
+                    val ids = rt.repo.archiveDeleted(snaps)          // write-ahead: archived BEFORE removal
+                    val tasks = sel.mapIndexed { i, u -> RemovalTask(false, ids[i], u.username, DiaCoreContract.KIND_UM) }
+                    if (rt.removalRunner.start("حذف الكروت المحددة", tasks)) {
+                        selected = emptySet()   // press "reload" after the operation to see the router state
+                    } else error = "عملية أخرى جارية. الكروت مؤرشفة وتُحذف لاحقاً من الأرشيف."
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(searchQuery, { searchQuery = it }, label = { Text("ط¨ط­ط« ط¨ط§ظ„ط±ظ‚ظ… ط£ظˆ ط§ظ„ط¨ط§ط¯ط¦ط©") }, modifier = Modifier.weight(1.2f), singleLine = true)
-                    var exp by remember { mutableStateOf(false) }
-                    Box(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { exp = true }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                            Text(if (selectedProfile == "ALL") "ظƒظ„ ط§ظ„ظپط¦ط§طھ" else selectedProfile, fontWeight = FontWeight.Bold, color = DiaColors.TextPrimary)
-                        }
-                        DropdownMenu(expanded = exp, onDismissRequest = { exp = false }) {
-                            DropdownMenuItem(text = { Text("ظƒظ„ ط§ظ„ظپط¦ط§طھ") }, onClick = { selectedProfile = "ALL"; exp = false })
-                            vm.umProfiles.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { selectedProfile = p.name; exp = false }) }
-                        }
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        enabled = selectedIds.isNotEmpty(),
-                        onClick = {
-                            scope.launch {
-                                val targets = filtered.filter { selectedIds.contains(it.id) }
-                                sessionService.startForegroundOperation("ط­ط°ظپ ${targets.size} ظƒط±طھ...")
-                                val removed = routerRepo.removeUmUsersSequentially(targets.map { it.id }, { false }) { _, _ -> }
-                                coreRepo.archiveDeletedVouchers(targets.take(removed).map {
-                                    DeletedVoucherEntity(username = it.username, password = it.password, profileName = it.actualProfile, profilePrice = 0.0, posName = null, deleteReason = "MANUAL_CLEANUP")
-                                })
-                                vm.umUsers = routerRepo.fetchUmUsers()
-                                sessionService.releaseOperationLock()
-                                statusNote = "طھظ… ط­ط°ظپ $removed ظƒط±طھ ظˆط£ط±ط´ظپطھظ‡ط§"
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DiaColors.Red),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("ط­ط°ظپ", fontWeight = FontWeight.Bold) }
-
-                    Button(
-                        enabled = selectedIds.isNotEmpty(),
-                        onClick = {
-                            val chosen = filtered.filter { selectedIds.contains(it.id) }
-                            vm.pendingPrintVouchers = chosen.map {
-                                val pos = it.comment.removePrefix("POS:").takeIf { _ -> it.comment.startsWith("POS:") }
-                                PrintableVoucher(it.username, it.password, it.actualProfile, pos)
-                            }
-                            vm.pendingPrintProfile = if (selectedProfile != "ALL") selectedProfile else chosen.firstOrNull()?.actualProfile ?: "200"
-                            vm.pendingPrintPrefix = searchQuery.trim()
-                            vm.pendingPrintHasPos = chosen.any { it.comment.startsWith("POS:") }
-                            onGoPrint()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DiaColors.Green),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("ط·ط¨ط§ط¹ط© PDF", fontWeight = FontWeight.Bold) }
-
-                    Button(onClick = {
-                        vm.preselectedAddProfile = selectedProfile.takeIf { it != "ALL" }
-                        onGoAdd()
-                    }, colors = ButtonDefaults.buttonColors(containerColor = DiaColors.Navy), modifier = Modifier.weight(1f)) {
-                        Text("ط¥ط¶ط§ظپط©", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (statusNote != null) Text(statusNote!!, color = DiaColors.Green, fontWeight = FontWeight.Bold)
-
-                Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    LazyColumn(state = listState) {
-                        item {
-                            Row(Modifier.background(DiaColors.Navy).padding(8.dp)) {
-                                Text("طھط­ط¯ظٹط¯", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
-                                Text("#", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
-                                Text("ط±ظ‚ظ… ط§ظ„ظƒط±طھ", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
-                                Text("ط§ظ„ظپط¦ط©", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
-                                Text("ط§ظ„ط§ط³طھط®ط¯ط§ظ…", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(90.dp))
-                                Text("ط§ظ„طھط¹ظ„ظٹظ‚/POS", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.width(110.dp))
-                            }
-                        }
-                        itemsIndexed(filtered) { idx, u ->
-                            Row(Modifier.background(if (idx % 2 == 0) Color.White else Color(0xFFF8FAFC)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = selectedIds.contains(u.id), onCheckedChange = { ch ->
-                                    selectedIds = if (ch) selectedIds + u.id else selectedIds - u.id
-                                }, modifier = Modifier.width(44.dp))
-                                Text("${idx + 1}", fontWeight = FontWeight.Bold, color = DiaColors.TextSecondary, modifier = Modifier.width(34.dp))
-                                Text(u.username, fontWeight = FontWeight.ExtraBold, color = DiaColors.TextPrimary, modifier = Modifier.width(120.dp))
-                                Text(u.actualProfile.ifBlank { "-" }, fontWeight = FontWeight.Bold, color = DiaColors.Navy, modifier = Modifier.width(70.dp))
-                                Text(RouterOsTimeParser.formatBytes(u.downloadUsed + u.uploadUsed), fontWeight = FontWeight.Bold, color = DiaColors.TextPrimary, modifier = Modifier.width(90.dp))
-                                Text(u.comment.ifBlank { "-" }, fontWeight = FontWeight.SemiBold, color = DiaColors.TextSecondary, modifier = Modifier.width(110.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }, containerColor = DiaColors.Navy) { Text("â–²", color = Color.White) }
-            SmallFloatingActionButton(onClick = { scope.launch { if (filtered.isNotEmpty()) listState.animateScrollToItem(filtered.size) } }, containerColor = DiaColors.Navy) { Text("â–¼", color = Color.White) }
-        }
+            },
+            onDismiss = { confirmDelete = false }
+        )
     }
 }

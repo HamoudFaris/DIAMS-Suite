@@ -1,55 +1,30 @@
 package com.dianet.networkprint
 
-import android.content.*
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.*
-import com.dianet.core.mikrotik.MikroTikV6SessionService
-import com.dianet.core.mikrotik.RouterOsV6Repository
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.dianet.networkprint.ui.navigation.DiaNavGraph
 import com.dianet.networkprint.ui.theme.DiaUmsTheme
 
 class MainActivity : ComponentActivity() {
-    private var sessionService by mutableStateOf<MikroTikV6SessionService?>(null)
-    private var bound = false
 
-    private val conn = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val binder = service as MikroTikV6SessionService.LocalBinder
-            sessionService = binder.getService()
-            bound = true
-        }
-        override fun onServiceDisconnected(name: ComponentName?) {
-            sessionService = null
-            bound = false
-        }
-    }
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val svcIntent = Intent(this, MikroTikV6SessionService::class.java)
-        startService(svcIntent)
-        bindService(svcIntent, conn, Context.BIND_AUTO_CREATE)
-
-        val coreRepo = (application as DiaUmsApp).coreRepository
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             DiaUmsTheme {
-                val svc = sessionService
-                if (svc != null) {
-                    DiaNavGraph(
-                        sessionService = svc,
-                        routerRepo = remember(svc) { RouterOsV6Repository(svc.client) },
-                        coreRepo = coreRepo
-                    )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    DiaNavGraph()
                 }
             }
         }
-    }
-
-    override fun onDestroy() {
-        if (bound) unbindService(conn)
-        super.onDestroy()
     }
 }

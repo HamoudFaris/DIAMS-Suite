@@ -10,20 +10,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+
+      # Fixed signing key (stored as GitHub Secrets). Without it the build still works,
+      # but every build gets a different random debug key and updates cannot be installed over the old app.
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.DIAMS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/diams.jks"
+            echo "DIAMS_KEYSTORE_PATH=$RUNNER_TEMP/diams.jks" >> "$GITHUB_ENV"
+            echo "Signing key prepared."
+          else
+            echo "::warning::DIAMS_KEYSTORE_B64 secret is missing: APKs are signed with a temporary debug key (updates will NOT install over the previous version)."
+          fi
+
       - name: Build Debug APKs
-        run: gradle :network-print:assembleDebug :management-app:assembleDebug :accounting-app:assembleDebug
+        env:
+          DIAMS_KEYSTORE_PASSWORD: ${{ secrets.DIAMS_KEYSTORE_PASSWORD }}
+          DIAMS_KEY_ALIAS: ${{ secrets.DIAMS_KEY_ALIAS }}
+          DIAMS_KEY_PASSWORD: ${{ secrets.DIAMS_KEY_PASSWORD }}
+        run: gradle --stacktrace :network-print:assembleDebug :management-app:assembleDebug :accounting-app:assembleDebug
+
       - name: Upload DiaUMS MOBILE APK
         uses: actions/upload-artifact@v4
         with:
           name: DiaUMS-MOBILE-debug-apk
           path: network-print/build/outputs/apk/debug/*.apk
+
       - name: Upload Management & Accounting APKs
         uses: actions/upload-artifact@v4
         with:
@@ -31,3 +54,10 @@ jobs:
           path: |
             management-app/build/outputs/apk/debug/*.apk
             accounting-app/build/outputs/apk/debug/*.apk
+
+      - name: Upload build reports (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: "**/build/reports/**"

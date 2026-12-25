@@ -1,217 +1,121 @@
 package com.dianet.networkprint.ui.screens
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dianet.core.mikrotik.RouterOsV6Repository
+import com.dianet.networkprint.runtime.DiaRuntime
+import com.dianet.networkprint.ui.common.*
 import com.dianet.networkprint.ui.navigation.Routes
-import com.dianet.networkprint.ui.navigation.SharedSessionViewModel
 import com.dianet.networkprint.ui.theme.DiaColors
-import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(
-    routerRepo: RouterOsV6Repository,
-    vm: SharedSessionViewModel,
-    onNavigate: (String) -> Unit,
-    onLogout: () -> Unit
-) {
+private fun MenuRow(a: Pair<String, String>?, b: Pair<String, String>?, enabled: (String) -> Boolean, go: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(a, b).forEach { item ->
+            if (item != null) SecondaryButton(item.first, Modifier.weight(1f), enabled = enabled(item.second)) { go(item.second) }
+            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun MenuGrid(items: List<Pair<String, String>>, enabled: (String) -> Boolean, go: (String) -> Unit) {
+    items.chunked(2).forEach { MenuRow(it[0], it.getOrNull(1), enabled, go) }
+}
+
+@Composable
+fun HomeScreen(rt: DiaRuntime, onNavigate: (String) -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
-    var liveTab by remember { mutableStateOf("ط§ظ„ظƒظ„") }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
+    val session by rt.session.collectAsState()
+    val incomplete by rt.repo.observeIncomplete().collectAsState(initial = emptyList())
+    var pendingRemoval by remember { mutableStateOf(0) }
+    var statusMsg by remember { mutableStateOf("") }
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { pendingRemoval = rt.repo.pendingRemovalCount() }
 
-    val usedCount = vm.umUsers.count { it.isUsedOrActive && it.actualProfile.isNotBlank() }
-    val unusedCount = vm.umUsers.count { it.isUnused && it.actualProfile.isNotBlank() }
-    val expiredCount = vm.umUsers.count { it.actualProfile.isBlank() }
+    val connected = session != null
+    val um = session?.umAvailable == true
+    val enabled: (String) -> Boolean = { route ->
+        when (route) {
+            Routes.UM_ADD, Routes.UM_MANAGE, Routes.UM_EXPIRED, Routes.UM_SALES, Routes.UM_PROFILES -> um
+            Routes.ACTIVE, Routes.DEVICES, Routes.BLOCKED, Routes.INFO, Routes.HOTSPOT, Routes.BROADBAND, Routes.MAINTENANCE -> connected
+            else -> true
+        }
+    }
 
-    Box(Modifier.fillMaxSize().background(DiaColors.Background)) {
-        Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(DiaColors.Coral, DiaColors.CoralDark))).padding(top = 10.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("DiaUMS MOBILE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                    TextButton(onClick = onLogout) { Text("ط®ط±ظˆط¬", color = Color.White, fontWeight = FontWeight.Bold) }
+    ScrollFrame("DiaUMS MOBILE", onBack = null, actions = {
+        TextButton(onClick = onLogout) { Text(if (connected) "خروج" else "اتصال", color = Color.White, fontWeight = FontWeight.Bold) }
+    }) {
+        val s = session
+        SectionCard {
+            if (s == null) {
+                Text("وضع دون اتصال: الأرشيف والطباعة والقوالب ونقاط البيع فقط.", fontWeight = FontWeight.Bold)
+            } else {
+                val r = s.resource
+                Text("${r?.identity ?: s.host}  •  RouterOS ${r?.version ?: "?"}", fontWeight = FontWeight.ExtraBold)
+                Text("${r?.boardName.orEmpty()}  •  تشغيل: ${r?.uptime.orEmpty()}  •  CPU: ${r?.cpuLoad ?: 0}%", fontSize = 12.sp)
+                if (r != null) {
+                    Text("القرص الحر: ${formatBytes(r.freeHddBytes)} من ${formatBytes(r.totalHddBytes)}", fontSize = 12.sp)
+                    if (r.freeHddBytes in 1 until 10L * 1024 * 1024)
+                        Banner("مساحة القرص قليلة جداً. عمليات User Manager وإعادة البناء قد تفشل. احذف ملفات قديمة من Files.", Tone.WARN)
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SlideNavPill("ط§ظ„ظ‚ط§ط¦ظ…ط©", selected = true) {}
-                    SlideNavPill("ط§ظ„ظ…ط³طھط®ط¯ظ…ظٹظ† ط§ظ„ظ†ط´ط·ظٹظ†", false) { onNavigate(Routes.SLIDE_ACTIVE) }
-                    SlideNavPill("ط£ط¬ظ‡ط²ط© ط§ظ„ط¨ط«", false) { onNavigate(Routes.SLIDE_DEVICES) }
-                    SlideNavPill("ظ‚ط§ط¦ظ…ط© ط§ظ„ط­ط¸ط±", false) { onNavigate(Routes.SLIDE_BINDING) }
-                    SlideNavPill("ظ…ط¹ظ„ظˆظ…ط§طھ ط§ظ„ط±ط§ظˆطھط±", false) { onNavigate(Routes.SLIDE_INFO) }
-                }
-            }
-
-            Column(
-                Modifier.weight(1f).verticalScroll(scrollState).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (statusMsg != null) {
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFDCFCE7))) {
-                        Text(statusMsg!!, modifier = Modifier.padding(10.dp), color = DiaColors.Green, fontWeight = FontWeight.Bold)
+                if (!s.umAvailable) Banner("لم يُعثر على User Manager في هذا الراوتر.", Tone.WARN)
+                SecondaryButton(if (refreshing) "جارٍ التحديث…" else "تحديث معلومات الراوتر", enabled = !refreshing) {
+                    refreshing = true
+                    scope.launchSafe({ statusMsg = it; refreshing = false }) {
+                        rt.router { ses -> ses.resource = ses.um.resource() }
+                        refreshing = false
                     }
-                }
-
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("CPU: ${vm.routerInfo?.cpuLoad ?: 0}%", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = DiaColors.CoralDark)
-                            Text("ط§ظ„طھط´ط؛ظٹظ„: ${vm.routerInfo?.uptime ?: "-"}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DiaColors.TextPrimary)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("ط§ظ„ظƒظ„", "ظٹظˆط²ط± ظ…ط§ظ†ط¬ط±", "ظ‡ظˆطھط³ط¨ظˆطھ", "ط¨ط±ظˆط¯ط¨ط§ظ†ط¯").forEach { tab ->
-                                FilterChip(
-                                    selected = liveTab == tab,
-                                    onClick = { liveTab = tab },
-                                    label = { Text(tab, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatBox("ظ…ط³طھط®ط¯ظ…ط©", usedCount.toString(), DiaColors.Navy, Modifier.weight(1f))
-                            StatBox("ط؛ظٹط± ظ…ط³طھط®ط¯ظ…ط©", unusedCount.toString(), DiaColors.Green, Modifier.weight(1f))
-                            StatBox("ظ…ظ†طھظ‡ظٹط©", expiredCount.toString(), DiaColors.Red, Modifier.weight(1f))
-                        }
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickActionCard("ظ†ظ‚ط§ط· ط§ظ„ط¨ظٹط¹", Modifier.weight(1f)) { onNavigate(Routes.POS) }
-                    QuickActionCard("ط¥ط¹ط§ط¯ط© ط§ظ„طھط´ط؛ظٹظ„", Modifier.weight(1f)) {
-                        scope.launch { routerRepo.rebootRouter(); statusMsg = "طھظ… ط¥ط±ط³ط§ظ„ ط£ظ…ط± ط¥ط¹ط§ط¯ط© ط§ظ„طھط´ط؛ظٹظ„" }
-                    }
-                    QuickActionCard("ظ†ط³ط®ط© ط§ط­طھظٹط§ط·ظٹط©", Modifier.weight(1f)) {
-                        scope.launch { routerRepo.backupRouterConfig("dianet_cfg"); statusMsg = "طھظ… ط­ظپط¸ ط§ظ„ظ†ط³ط®ط© ط§ظ„ط§ط­طھظٹط§ط·ظٹط© ط¹ظ„ظ‰ ط§ظ„ط±ط§ظˆطھط±" }
-                    }
-                }
-
-                SectionBox("ظٹظˆط²ط± ظ…ط§ظ†ط¬ط± (User Manager)") {
-                    TwoPerRowGrid(
-                        listOf(
-                            "ط¥ط¶ط§ظپط© ظ…ط³طھط®ط¯ظ…ظٹظ†" to { onNavigate(Routes.UM_ADD) },
-                            "ط­ط°ظپ ظƒط±ظˆطھ ظ…ظ†طھظ‡ظٹط©" to { onNavigate(Routes.UM_EXPIRED) },
-                            "ط¥ط¯ط§ط±ط© ط§ظ„ظ…ط¨ظٹط¹ط§طھ" to { onNavigate(Routes.UM_SALES) },
-                            "ط¥ط¯ط§ط±ط© ط§ظ„ظƒط±ظˆطھ" to { onNavigate(Routes.UM_MANAGE) },
-                            "ط¨ط§ظ‚ط§طھ ط§ظ„ط¨ط±ظˆظپط§ظٹظ„ط§طھ" to { onNavigate(Routes.UM_PROFILES) },
-                            "ط¥ط¹ط§ط¯ط© ط§ظ„ط¨ظ†ط§ط، (Rebuild)" to {
-                                scope.launch { routerRepo.rebuildUmDatabase(); statusMsg = "طھظ…طھ ط¥ط¹ط§ط¯ط© ط¨ظ†ط§ط، ظ‚ط§ط¹ط¯ط© User Manager ط¨ظ†ط¬ط§ط­" }
-                            },
-                            "ط¥ط¹ط§ط¯ط© طھط­ظ…ظٹظ„ ط§ظ„ظƒط±ظˆطھ" to {
-                                scope.launch {
-                                    vm.umProfiles = routerRepo.fetchUmProfiles()
-                                    vm.umUsers = routerRepo.fetchUmUsers()
-                                    statusMsg = "طھظ… طھط­ط¯ظٹط« ${vm.umUsers.size} ظƒط±طھ ظ…ظ† ط§ظ„ط³ظٹط±ظپط±"
-                                }
-                            },
-                            "ظ†ط³ط®ط© ط§ط­طھظٹط§ط·ظٹط© UM" to {
-                                scope.launch { routerRepo.backupUmDatabase("um_backup"); statusMsg = "طھظ… ط­ظپط¸ ظ†ط³ط®ط© User Manager" }
-                            },
-                            "ط§ظ„ط£ط±ط´ظٹظپ ط§ظ„ظ…ط­ظ„ظٹ ظˆط§ظ„ظ…ط¨ظٹط¹ط§طھ" to { onNavigate(Routes.LOCAL_ARCHIVE) },
-                            "ط¥ط¹ط¯ط§ط¯ط§طھ ط§ظ„ط·ط¨ط§ط¹ط© ظˆط§ظ„ظ€ PDF" to { onNavigate(Routes.PRINT_DESIGNER) }
-                        )
-                    )
-                }
-
-                SectionBox("ظ‡ظˆطھط³ط¨ظˆطھ (Hotspot)") {
-                    TwoPerRowGrid(
-                        listOf(
-                            "ط¥ط¯ط§ط±ط© ظˆط£ط¯ظˆط§طھ ظ‡ظˆطھط³ط¨ظˆطھ" to { onNavigate(Routes.HOTSPOT_MENU) },
-                            "ط¥ط¶ط§ظپط© ظ…ط³طھط®ط¯ظ…ظٹظ† ظ‡ظˆطھط³ط¨ظˆطھ" to { onNavigate(Routes.HOTSPOT_MENU) }
-                        )
-                    )
-                }
-
-                SectionBox("ط¨ط±ظˆط¯ط¨ط§ظ†ط¯ (Broadband PPPoE)") {
-                    TwoPerRowGrid(
-                        listOf(
-                            "ط¥ط¯ط§ط±ط© ظˆطھط¬ط¯ظٹط¯ ط§ظ„ظ…ط´طھط±ظƒظٹظ†" to { onNavigate(Routes.BROADBAND_MENU) },
-                            "ط¥ط¹ط¯ط§ط¯ط§طھ ط§ظ„ط£طھظ…طھط© (طھظ„ظٹط¬ط±ط§ظ…)" to { onNavigate(Routes.BROADBAND_MENU) }
-                        )
-                    )
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallFloatingActionButton(onClick = { scope.launch { scrollState.animateScrollTo(0) } }, containerColor = DiaColors.Navy) {
-                Text("â–²", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            SmallFloatingActionButton(onClick = { scope.launch { scrollState.animateScrollTo(scrollState.maxValue) } }, containerColor = DiaColors.Navy) {
-                Text("â–¼", color = Color.White, fontWeight = FontWeight.Bold)
-            }
+        if (incomplete.isNotEmpty()) Banner("لديك ${incomplete.size} دفعة غير مكتملة الإضافة. افتحها من «الأرشيف والدفعات».", Tone.WARN)
+        if (pendingRemoval > 0) Banner("لديك $pendingRemoval كرت مؤرشف لم يُحذف من الراوتر بعد (الأرشيف ← المنتهية/المحذوفة).", Tone.WARN)
+        if (statusMsg.isNotEmpty()) Banner(statusMsg, Tone.INFO)
+
+        SectionCard {
+            Text("User Manager", fontWeight = FontWeight.ExtraBold, color = DiaColors.Navy)
+            MenuGrid(listOf(
+                "إضافة كروت" to Routes.UM_ADD, "إدارة الكروت" to Routes.UM_MANAGE,
+                "الكروت المنتهية" to Routes.UM_EXPIRED, "المبيعات" to Routes.UM_SALES,
+                "الباقات" to Routes.UM_PROFILES, "الأرشيف والدفعات" to Routes.ARCHIVE,
+                "قوالب الطباعة" to Routes.PRINT.replace("{id}", "-1"), "نقاط البيع" to Routes.POS
+            ), enabled, onNavigate)
         }
-    }
-}
-
-@Composable
-private fun SlideNavPill(title: String, selected: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Text(title, color = if (selected) Color.White else Color.White.copy(alpha = 0.85f), fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun StatBox(label: String, value: String, color: Color, modifier: Modifier) {
-    Column(modifier = modifier.background(Color(0xFFF8FAFC), RoundedCornerShape(10.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = color)
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DiaColors.TextPrimary)
-    }
-}
-
-@Composable
-private fun QuickActionCard(title: String, modifier: Modifier, onClick: () -> Unit) {
-    Card(modifier = modifier.clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(title, fontWeight = FontWeight.ExtraBold, color = DiaColors.Navy, fontSize = 12.sp)
+        SectionCard {
+            Text("الشبكة", fontWeight = FontWeight.ExtraBold, color = DiaColors.Navy)
+            MenuGrid(listOf(
+                "المستخدمون النشطون" to Routes.ACTIVE, "الأجهزة المتصلة" to Routes.DEVICES,
+                "قائمة الحظر" to Routes.BLOCKED, "معلومات الراوتر" to Routes.INFO
+            ), enabled, onNavigate)
         }
-    }
-}
-
-@Composable
-private fun SectionBox(title: String, content: @Composable () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
-        Column {
-            Box(Modifier.fillMaxWidth().background(DiaColors.Coral).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-            }
-            Box(Modifier.padding(10.dp)) { content() }
+        SectionCard {
+            Text("هوتسبوت وبرودباند", fontWeight = FontWeight.ExtraBold, color = DiaColors.Navy)
+            MenuGrid(listOf("هوتسبوت" to Routes.HOTSPOT, "برودباند" to Routes.BROADBAND), enabled, onNavigate)
         }
-    }
-}
-
-@Composable
-private fun TwoPerRowGrid(items: List<Pair<String, () -> Unit>>) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { (label, action) ->
-                    Surface(
-                        modifier = Modifier.weight(1f).clickable(onClick = action),
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-                    ) {
-                        Box(Modifier.padding(12.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(label, fontWeight = FontWeight.Bold, color = DiaColors.Navy, fontSize = 12.sp)
-                        }
-                    }
+        SectionCard {
+            Text("صيانة", fontWeight = FontWeight.ExtraBold, color = DiaColors.Navy)
+            MenuGrid(listOf("صيانة User Manager وإعادة التشغيل" to Routes.MAINTENANCE), enabled, onNavigate)
+            SecondaryButton("نسخة احتياطية من الأرشيف المحلي", Modifier.fillMaxWidth()) {
+                scope.launchSafe({ statusMsg = it }) {
+                    val f = rt.repo.exportBackup()
+                    statusMsg = "حُفظت النسخة: ${f.absolutePath}"
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
