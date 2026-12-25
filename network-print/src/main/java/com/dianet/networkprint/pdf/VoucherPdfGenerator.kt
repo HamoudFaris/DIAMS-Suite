@@ -46,7 +46,7 @@ object VoucherPdfGenerator {
 
     private fun matrix(content: String) = QRCodeWriter().encode(
         content, BarcodeFormat.QR_CODE, 0, 0,
-        mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.ERROR_CORRECTION_LEVEL to ErrorCorrectionLevel.M, EncodeHintType.CHARACTER_SET to "UTF-8")
+        mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.CHARACTER_SET to "UTF-8")
     )
 
     /** Number of QR modules per side (including the 1-module quiet zone) for a sample content. */
